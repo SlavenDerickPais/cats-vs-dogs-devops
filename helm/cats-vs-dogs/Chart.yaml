@@ -1,0 +1,6 @@
+apiVersion: v2
+name: cats-vs-dogs
+description: Helm chart for the Cats vs Dogs Kubernetes application
+type: application
+version: 0.1.0
+appVersion: "v3"

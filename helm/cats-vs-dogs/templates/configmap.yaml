@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "cats-vs-dogs.fullname" . }}-config
+  labels:
+    {{- include "cats-vs-dogs.labels" . | nindent 4 }}
+data:
+  APP_TITLE: {{ .Values.config.appTitle | quote }}
+  WELCOME_BANNER: {{ .Values.config.welcomeBanner | quote }}
+  THEME_COLOR: {{ .Values.config.themeColor | quote }}
+  ENVIRONMENT: {{ .Values.config.environment | quote }}

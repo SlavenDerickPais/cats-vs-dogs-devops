@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cats-vs-dogs-config
+  labels:
+    app: cats-vs-dogs
+data:
+  APP_TITLE: "Cats vs Dogs Voting Portal"
+  WELCOME_BANNER: "Configured via Kubernetes ConfigMap!"
+  THEME_COLOR: "#7c3aed"
+  ENVIRONMENT: "staging"

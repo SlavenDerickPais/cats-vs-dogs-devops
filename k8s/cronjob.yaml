@@ -1,0 +1,29 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: cats-vs-dogs-cleanup-cronjob
+  labels:
+    app: cats-vs-dogs
+spec:
+  schedule: "*/1 * * * *"
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels:
+            app: cats-vs-dogs
+            task: cleanup
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: cats-vs-dogs-cleanup
+              image: cats-vs-dogs:v3
+              imagePullPolicy: IfNotPresent
+              command: ["python", "app.py", "--task", "cleanup"]
+              envFrom:
+                - configMapRef:
+                    name: cats-vs-dogs-config
+                - secretRef:
+                    name: cats-vs-dogs-db-secret

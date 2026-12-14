@@ -1,0 +1,25 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: cats-vs-dogs-init-job
+  labels:
+    app: cats-vs-dogs
+spec:
+  backoffLimit: 3
+  template:
+    metadata:
+      labels:
+        app: cats-vs-dogs
+        task: init
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: cats-vs-dogs-init
+          image: cats-vs-dogs:v3
+          imagePullPolicy: IfNotPresent
+          command: ["python", "app.py", "--task", "init"]
+          envFrom:
+            - configMapRef:
+                name: cats-vs-dogs-config
+            - secretRef:
+                name: cats-vs-dogs-db-secret

@@ -1,0 +1,31 @@
+{{- if .Values.cronjob.enabled }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "cats-vs-dogs.fullname" . }}-cleanup
+  labels:
+    {{- include "cats-vs-dogs.labels" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.cronjob.schedule | quote }}
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: OnFailure
+          {{- with .Values.imagePullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          containers:
+            - name: cleanup
+              image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              command: ["python", "app.py", "--task", "cleanup"]
+              envFrom:
+                - configMapRef:
+                    name: {{ include "cats-vs-dogs.fullname" . }}-config
+                - secretRef:
+                    name: {{ include "cats-vs-dogs.fullname" . }}-secret
+{{- end }}

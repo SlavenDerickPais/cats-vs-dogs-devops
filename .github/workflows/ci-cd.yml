@@ -1,0 +1,109 @@
+name: Cats vs Dogs CI/CD Pipeline
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  test:
+    name: 1. Test Application
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Syntax check & run unit tests
+        run: |
+          python -m py_compile app.py
+          python -m unittest discover -s tests -v
+
+  build-and-publish:
+    name: 2. Build & Publish Docker Image
+    needs: test
+    runs-on: ubuntu-latest
+    outputs:
+      image_name: ${{ steps.meta.outputs.image_name }}
+      image_tag: ${{ steps.meta.outputs.image_tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Prepare lowercase image name and tag
+        id: meta
+        run: |
+          IMAGE_NAME=$(echo "ghcr.io/${{ github.repository_owner }}/cats-vs-dogs" | tr '[:upper:]' '[:lower:]')
+          IMAGE_TAG="ci-${GITHUB_SHA::7}"
+          echo "image_name=${IMAGE_NAME}" >> "$GITHUB_OUTPUT"
+          echo "image_tag=${IMAGE_TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Build Docker image
+        run: |
+          docker build \
+            --build-arg APP_VERSION="${{ steps.meta.outputs.image_tag }}" \
+            -t "${{ steps.meta.outputs.image_name }}:${{ steps.meta.outputs.image_tag }}" \
+            -t "${{ steps.meta.outputs.image_name }}:latest" \
+            .
+
+      - name: Smoke test built container
+        run: |
+          docker run -d --name smoke-test -p 8080:8080 \
+            "${{ steps.meta.outputs.image_name }}:${{ steps.meta.outputs.image_tag }}"
+          sleep 2
+          curl -fsS http://localhost:8080/health
+          docker rm -f smoke-test
+
+      - name: Log in to GitHub Container Registry (GHCR)
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Push Docker image to GHCR
+        run: |
+          docker push "${{ steps.meta.outputs.image_name }}:${{ steps.meta.outputs.image_tag }}"
+          docker push "${{ steps.meta.outputs.image_name }}:latest"
+
+  deploy:
+    name: 3. Deploy to Kubernetes (Docker Desktop)
+    needs: build-and-publish
+    runs-on: self-hosted
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Ensure kubectl & helm are on PATH
+        run: |
+          echo "/opt/homebrew/bin:/usr/local/bin" >> "$GITHUB_PATH"
+
+      - name: Create or update GHCR pull secret in Kubernetes
+        run: |
+          kubectl config use-context docker-desktop
+          kubectl create secret docker-registry ghcr-secret \
+            --docker-server=ghcr.io \
+            --docker-username="${{ github.actor }}" \
+            --docker-password="${{ secrets.GITHUB_TOKEN }}" \
+            --dry-run=client -o yaml | kubectl apply -f -
+
+      - name: Deploy updated image using Helm
+        run: |
+          helm upgrade --install my-cats-dogs ./helm/cats-vs-dogs \
+            --set image.repository="${{ needs.build-and-publish.outputs.image_name }}" \
+            --set image.tag="${{ needs.build-and-publish.outputs.image_tag }}" \
+            --set image.pullPolicy=Always \
+            --set "imagePullSecrets[0].name=ghcr-secret" \
+            --set "config.welcomeBanner=Deployed by GitHub Actions (${{ needs.build-and-publish.outputs.image_tag }})"
+
+      - name: Verify Kubernetes rollout and health
+        run: |
+          kubectl rollout status deployment/my-cats-dogs-cats-vs-dogs --timeout=120s
+          kubectl get pods -l app.kubernetes.io/instance=my-cats-dogs
+          curl -fsS http://localhost:8085/health

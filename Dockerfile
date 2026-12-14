@@ -1,0 +1,12 @@
+FROM python:3.11-alpine
+
+ARG APP_VERSION=v1
+ENV APP_VERSION=${APP_VERSION}
+ENV PORT=8080
+
+WORKDIR /app
+COPY app.py .
+
+EXPOSE 8080
+
+CMD ["python", "app.py"]
