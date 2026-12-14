@@ -63,6 +63,14 @@ class TestCatsVsDogsApp(unittest.TestCase):
             raw = resp.read().decode("utf-8")
         self.assertNotIn("SensitiveTestSecret!", raw)
 
+    def test_metrics_endpoint(self) -> None:
+        with urlopen(self._url("/metrics")) as resp:
+            self.assertEqual(resp.status, 200)
+            body = resp.read().decode("utf-8")
+        self.assertIn("cats_vs_dogs_up 1", body)
+        self.assertIn("cats_vs_dogs_votes_total", body)
+        self.assertIn("cats_vs_dogs_http_requests_total", body)
+
     def test_background_tasks(self) -> None:
         app.run_task("init")
         app.run_task("cleanup")

@@ -3,6 +3,9 @@ import html
 import json
 import os
 import socket
+import threading
+import time
+from collections import defaultdict
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
@@ -30,6 +33,40 @@ DB_USER = os.environ.get("DB_USER", "not-configured")
 DB_PASSWORD_SET = bool(os.environ.get("DB_PASSWORD", ""))
 
 votes = {"cats": 0, "dogs": 0}
+metrics_lock = threading.Lock()
+request_counts = defaultdict(int)
+request_duration_sum = 0.0
+request_duration_count = 0
+
+
+def render_metrics() -> str:
+    with metrics_lock:
+        lines = [
+            "# HELP cats_vs_dogs_up Application availability (1 = up).",
+            "# TYPE cats_vs_dogs_up gauge",
+            "cats_vs_dogs_up 1",
+            "# HELP cats_vs_dogs_votes_total Total votes by choice.",
+            "# TYPE cats_vs_dogs_votes_total gauge",
+            f'cats_vs_dogs_votes_total{{choice="cats"}} {votes["cats"]}',
+            f'cats_vs_dogs_votes_total{{choice="dogs"}} {votes["dogs"]}',
+            "# HELP cats_vs_dogs_http_requests_total Total HTTP requests handled.",
+            "# TYPE cats_vs_dogs_http_requests_total counter",
+        ]
+        for (method, path, status), count in sorted(request_counts.items()):
+            lines.append(
+                f'cats_vs_dogs_http_requests_total{{method="{method}",path="{path}",status="{status}"}} {count}'
+            )
+        lines.extend(
+            [
+                "# HELP cats_vs_dogs_http_request_duration_seconds_sum Total HTTP request duration in seconds.",
+                "# TYPE cats_vs_dogs_http_request_duration_seconds_sum counter",
+                f"cats_vs_dogs_http_request_duration_seconds_sum {request_duration_sum:.6f}",
+                "# HELP cats_vs_dogs_http_request_duration_seconds_count Total timed HTTP requests.",
+                "# TYPE cats_vs_dogs_http_request_duration_seconds_count counter",
+                f"cats_vs_dogs_http_request_duration_seconds_count {request_duration_count}",
+            ]
+        )
+    return "\n".join(lines) + "\n"
 
 
 def get_config_summary() -> dict:
@@ -198,6 +235,14 @@ def render_html() -> str:
 
 
 class CatsVsDogsHandler(BaseHTTPRequestHandler):
+    def _record_metric(self, method: str, path: str, status: int, started_at: float) -> None:
+        global request_duration_sum, request_duration_count
+        elapsed = time.monotonic() - started_at
+        with metrics_lock:
+            request_counts[(method, path, str(status))] += 1
+            request_duration_sum += elapsed
+            request_duration_count += 1
+
     def _send_json(self, status_code: int, payload: dict) -> None:
         body = json.dumps(payload).encode("utf-8")
         self.send_response(status_code)
@@ -207,7 +252,17 @@ class CatsVsDogsHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self) -> None:
+        started_at = time.monotonic()
         parsed = urlparse(self.path)
+        if parsed.path == "/metrics":
+            body = render_metrics().encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            self._record_metric("GET", "/metrics", 200, started_at)
+            return
         if parsed.path == "/health":
             self._send_json(
                 200,
@@ -218,15 +273,18 @@ class CatsVsDogsHandler(BaseHTTPRequestHandler):
                     "environment": ENVIRONMENT,
                 },
             )
+            self._record_metric("GET", "/health", 200, started_at)
             return
         if parsed.path == "/api/config":
             self._send_json(200, get_config_summary())
+            self._record_metric("GET", "/api/config", 200, started_at)
             return
         if parsed.path == "/api/stats":
             self._send_json(
                 200,
                 {"version": APP_VERSION, "pod": HOSTNAME, "votes": votes},
             )
+            self._record_metric("GET", "/api/stats", 200, started_at)
             return
         if parsed.path == "/":
             body = render_html().encode("utf-8")
@@ -235,11 +293,14 @@ class CatsVsDogsHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+            self._record_metric("GET", "/", 200, started_at)
             return
 
         self._send_json(404, {"error": "Not found"})
+        self._record_metric("GET", parsed.path, 404, started_at)
 
     def do_POST(self) -> None:
+        started_at = time.monotonic()
         parsed = urlparse(self.path)
         if parsed.path == "/api/vote":
             query = dict(
@@ -250,15 +311,19 @@ class CatsVsDogsHandler(BaseHTTPRequestHandler):
             choice = query.get("choice", "")
             if choice not in votes:
                 self._send_json(400, {"error": "choice must be 'cats' or 'dogs'"})
+                self._record_metric("POST", "/api/vote", 400, started_at)
                 return
-            votes[choice] += 1
+            with metrics_lock:
+                votes[choice] += 1
             self._send_json(
                 200,
                 {"version": APP_VERSION, "pod": HOSTNAME, "votes": votes},
             )
+            self._record_metric("POST", "/api/vote", 200, started_at)
             return
 
         self._send_json(404, {"error": "Not found"})
+        self._record_metric("POST", parsed.path, 404, started_at)
 
 
 def run_task(task: str) -> None:

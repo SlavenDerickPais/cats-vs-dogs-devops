@@ -1,0 +1,46 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: cats-vs-dogs-alerts
+  namespace: monitoring
+  labels:
+    release: monitoring
+spec:
+  groups:
+    - name: cats-vs-dogs.rules
+      rules:
+        - alert: CatsVsDogsAppDown
+          expr: up{service=~".*cats-vs-dogs.*"} == 0 or kube_deployment_status_replicas_available{namespace="default",deployment=~".*cats-vs-dogs.*"} < 1
+          for: 30s
+          labels:
+            severity: critical
+          annotations:
+            summary: "Cats vs Dogs application is unavailable"
+            description: "No healthy Cats vs Dogs Pods or scrape targets are available for 30s."
+
+        - alert: CatsVsDogsHighCPUUsage
+          expr: sum(rate(container_cpu_usage_seconds_total{namespace="default",pod=~".*cats-vs-dogs.*",container="cats-vs-dogs"}[1m])) by (pod) > 0.20
+          for: 1m
+          labels:
+            severity: warning
+          annotations:
+            summary: "High CPU usage on Cats vs Dogs pod {{ $labels.pod }}"
+            description: "Pod {{ $labels.pod }} is using more than 0.20 CPU cores (80% of 250m limit)."
+
+        - alert: CatsVsDogsHighMemoryUsage
+          expr: sum(container_memory_working_set_bytes{namespace="default",pod=~".*cats-vs-dogs.*",container="cats-vs-dogs"}) by (pod) > 214748364
+          for: 1m
+          labels:
+            severity: warning
+          annotations:
+            summary: "High memory usage on Cats vs Dogs pod {{ $labels.pod }}"
+            description: "Pod {{ $labels.pod }} memory exceeds 205Mi (80% of 256Mi limit)."
+
+        - alert: CatsVsDogsHighTraffic
+          expr: sum(rate(cats_vs_dogs_http_requests_total[1m])) > 5
+          for: 30s
+          labels:
+            severity: warning
+          annotations:
+            summary: "High request rate on Cats vs Dogs"
+            description: "Request rate exceeded 5 req/s over the last minute."
