@@ -32,6 +32,9 @@ jobs:
     name: 2. Build & Publish Docker Image
     needs: test
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     outputs:
       image_name: ${{ steps.meta.outputs.image_name }}
       image_tag: ${{ steps.meta.outputs.image_tag }}
@@ -42,7 +45,7 @@ jobs:
       - name: Prepare lowercase image name and tag
         id: meta
         run: |
-          IMAGE_NAME=$(echo "ghcr.io/${{ github.repository_owner }}/cats-vs-dogs" | tr '[:upper:]' '[:lower:]')
+          IMAGE_NAME=$(echo "ghcr.io/${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
           IMAGE_TAG="ci-${GITHUB_SHA::7}"
           echo "image_name=${IMAGE_NAME}" >> "$GITHUB_OUTPUT"
           echo "image_tag=${IMAGE_TAG}" >> "$GITHUB_OUTPUT"
@@ -50,6 +53,7 @@ jobs:
       - name: Build Docker image
         run: |
           docker build \
+            --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
             --build-arg APP_VERSION="${{ steps.meta.outputs.image_tag }}" \
             -t "${{ steps.meta.outputs.image_name }}:${{ steps.meta.outputs.image_tag }}" \
             -t "${{ steps.meta.outputs.image_name }}:latest" \
